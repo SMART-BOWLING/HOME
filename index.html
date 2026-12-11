@@ -28,7 +28,6 @@
 html, body {
   height: 100%;
   overflow: hidden;
-  /* ===== Защита от двойного тап-зума и раздувания текста ===== */
   touch-action: manipulation;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -58,13 +57,11 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   transition: background .6s ease, color .6s ease;
-  /* ===== Запрет выделения и подсветки тапа ===== */
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Интерактив — без задержки и без зума */
 button, .day-btn, .seg, a {
   touch-action: manipulation;
 }
@@ -219,7 +216,6 @@ main.is-loading .dash-card::after { opacity: 1; }
 .status.off .status-title { color: #8a8f98; }
 body.is-off .status.off .status-title { color: var(--bad); }
 
-/* ===== Кнопки-дни недели (крайняя справа — сегодня) ===== */
 .day-switch {
   display: inline-flex;
   gap: 2px;
@@ -376,7 +372,6 @@ body.is-off .future-mask::after {
   line-height: 1.3;
 }
 
-/* ===== История отключений — единственный скролл ===== */
 .history-card {
   flex: 1 1 auto;
   min-height: 0;
@@ -591,6 +586,32 @@ body.is-on .dust { opacity: 1; }
 
 <script>
 // ============================================================
+//  БЕЙДЖ НА ИКОНКЕ (iOS / Android PWA)
+// ============================================================
+function updateBadge(lightOn) {
+  if (!('setAppBadge' in navigator)) {
+    console.log('Badging API не поддерживается');
+    return;
+  }
+
+  // 1 — свет есть, 0 — света нет (iOS очищает бейдж при 0)
+  const value = lightOn ? 1 : 0;
+
+  navigator.setAppBadge(value)
+    .then(() => console.log('Бейдж обновлён:', value))
+    .catch(err => console.error('Ошибка установки бейджа:', err));
+}
+
+// Запрос разрешения на уведомления (нужно для iOS, чтобы бейдж работал)
+if ('Notification' in window) {
+  if (Notification.permission === 'default') {
+    Notification.requestPermission().then(permission => {
+      console.log('Разрешение на уведомления:', permission);
+    });
+  }
+}
+
+// ============================================================
 //  API (дашборд)
 // ============================================================
 const POWER_API_URL = 'https://script.google.com/macros/s/AKfycbw6v21i6usRMfHMHQtA7F_f7mU0pWiYTGfgREoSnNapnBQLmV5yn3DnFs3wks9aSbPzNA/exec';
@@ -609,14 +630,13 @@ const FAST_PROBE_STEPS = [2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000,
                           30000, 30000,
                           60000, 60000, 60000, 60000];
 
-const WINDOW_COUNT = 8;           // 7 прошлых дней + сегодня
+const WINDOW_COUNT = 8;
 const CACHE_KEY = 'svetdom_outages_cache_v1';
 
 let serverSkew = 0;
 let payload = null;
 let loading = false;
 
-// Индекс активной кнопки: 0 — самое старое (7 дней назад), WINDOW_COUNT-1 — сегодня
 let selectedIndex = WINDOW_COUNT - 1;
 
 let lastSyncAt = 0;
@@ -625,12 +645,11 @@ let lastRequestFailed = false;
 const mainWrap = document.getElementById('mainWrap');
 const daySwitchEl = document.getElementById('daySwitch');
 
-// 0=ВС, 1=ПН ... 6=СБ
 const WD_SHORT = ['ВС', 'ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ'];
 const WD_LONG  = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
 
 // ============================================================
-//  КЭШ ИСТОРИИ (localStorage) — fallback для офлайна
+//  КЭШ ИСТОРИИ (localStorage)
 // ============================================================
 let historyCache = {};
 
@@ -645,7 +664,7 @@ function loadCache() {
 
 function saveCache() {
   try { localStorage.setItem(CACHE_KEY, JSON.stringify(historyCache)); }
-  catch (e) { /* quota / private mode */ }
+  catch (e) { }
 }
 
 function dateKeyOf(ts) {
@@ -655,7 +674,6 @@ function dateKeyOf(ts) {
          String(d.getDate()).padStart(2, '0');
 }
 
-// Дедупликация по start (при совпадении обновляем end/dur/current)
 function dedupeOutages(list) {
   const map = new Map();
   list.forEach(o => {
@@ -664,7 +682,6 @@ function dedupeOutages(list) {
     if (!prev) {
       map.set(o.start, { ...o });
     } else {
-      // объединяем: берём более поздний end и актуальный флаг current
       const end = Math.max(prev.end || 0, o.end || 0) || prev.end || o.end;
       map.set(o.start, {
         start: o.start,
@@ -677,7 +694,6 @@ function dedupeOutages(list) {
   return [...map.values()].sort((a, b) => a.start - b.start);
 }
 
-// Каждое отключение кладём в бакет дня, когда оно началось
 function mergeOutagesIntoCache(outages) {
   if (!Array.isArray(outages)) return;
   outages.forEach(o => {
@@ -690,7 +706,7 @@ function mergeOutagesIntoCache(outages) {
       start: o.start, end: o.end, dur: o.dur, current: !!o.current
     };
     if (idx === -1) bucket.outages.push(merged);
-    else bucket.outages[idx] = merged;   // upsert вместо «оставить старое»
+    else bucket.outages[idx] = merged;
   });
   saveCache();
 }
@@ -782,9 +798,7 @@ if (typeof navigator !== 'undefined' && navigator.onLine === false) {
   startFastProbe(true);
 }
 
-// ===== Текущее серверное время =====
 function nowMs() { return Date.now() - serverSkew; }
-
 function tz() { return payload?.timezone || 'Europe/Kyiv'; }
 
 function timeFormat(ts, seconds = false) {
@@ -805,9 +819,6 @@ function fmtDur(min) {
   return h + 'ч ' + m + 'м';
 }
 
-// ============================================================
-//  ЛОКАЛЬНЫЙ РАСЧЁТ ОКОН (по одному дню на кнопку)
-// ============================================================
 function getLocalTodayStart() {
   const d = new Date();
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -821,9 +832,6 @@ function dayFor(index) {
   return { index, dayStart, dayEnd, weekday };
 }
 
-// ============================================================
-//  ПОСТРОЕНИЕ КНОПОК
-// ============================================================
 function buildDaySwitch() {
   daySwitchEl.replaceChildren();
 
@@ -851,15 +859,6 @@ function buildDaySwitch() {
   }
 }
 
-// ============================================================
-//  ВЫБОР ДАННЫХ ДЛЯ ВЫБРАННОГО ДНЯ
-//  Приоритет:
-//    1) payload.days        — серверная история за 8 дней
-//    2) payload.today       — обратная совместимость
-//    3) payload.yesterday   — обратная совместимость
-//    4) localStorage-кэш    — fallback
-//    5) пусто
-// ============================================================
 function getRange() {
   const d = dayFor(selectedIndex);
   const wdName = WD_LONG[d.weekday] || 'день';
@@ -867,7 +866,6 @@ function getRange() {
   let outages = [];
   let source = 'none';
 
-  // 1) payload.days
   if (payload && Array.isArray(payload.days)) {
     const hit = payload.days.find(x => x.dayStart === d.dayStart);
     if (hit) {
@@ -876,7 +874,6 @@ function getRange() {
     }
   }
 
-  // 2) today / yesterday — обратная совместимость
   if (source === 'none' && payload && payload.today &&
       payload.today.dayStart === d.dayStart &&
       payload.today.dayEnd   === d.dayEnd) {
@@ -889,7 +886,6 @@ function getRange() {
     source = 'server';
   }
 
-  // 3) localStorage-кэш — fallback
   if (source === 'none') {
     const cached = outagesFromCache(d.dayStart, d.dayEnd);
     if (cached.length) { outages = cached; source = 'cache'; }
@@ -899,7 +895,6 @@ function getRange() {
     }
   }
 
-  // 🔑 Финальная дедупликация (на случай пересечений источников)
   outages = dedupeOutages(outages);
 
   return {
@@ -914,16 +909,12 @@ function getRange() {
   };
 }
 
-// ============================================================
-//  РЕНДЕР
-// ============================================================
 function render() {
   buildDaySwitch();
 
   const timeline = document.getElementById('timeline');
   const ticks = document.getElementById('ticks');
 
-  // Пока нет ответа сервера — только заглушка
   if (!payload) {
     timeline.replaceChildren();
     ticks.replaceChildren();
@@ -964,6 +955,9 @@ function render() {
   document.body.classList.toggle('is-on', lightOn);
   document.body.classList.toggle('is-off', !lightOn);
 
+  // 👇 ОБНОВЛЕНИЕ БЕЙДЖА
+  updateBadge(lightOn);
+
   document.getElementById('reportTitle').textContent = range.title;
 
   const statusBox = document.getElementById('statusBox');
@@ -977,7 +971,6 @@ function render() {
   timeline.replaceChildren();
   ticks.replaceChildren();
 
-  // ---- Часовые деления ----
   for (let h = 0; h <= 24; h++) {
     const el = document.createElement('div');
     el.className = 'tick';
@@ -990,7 +983,6 @@ function render() {
     ticks.appendChild(el);
   }
 
-  // ---- Нет данных вообще ----
   if (!payload.hasData) {
     const noData = document.createElement('div');
     noData.className = 'future-mask no-data';
@@ -1019,7 +1011,6 @@ function render() {
     return;
   }
 
-  // ---- Нет данных именно за выбранный день ----
   if (range.source === 'none') {
     const label = document.createElement('div');
     label.style.cssText =
@@ -1042,7 +1033,6 @@ function render() {
     return;
   }
 
-  // ---- Сегменты отключений ----
   outages.forEach(o => {
     const start = Math.max(dayStart, o.start);
     const end = Math.min(dayEnd, o.end);
@@ -1065,7 +1055,6 @@ function render() {
     timeline.appendChild(seg);
   });
 
-  // ---- Маска будущего: только для «сегодня» ----
   if (range.isToday && windowMs > 0) {
     const pct = Math.min(100, Math.max(0, (now - dayStart) / windowMs * 100));
     if (pct < 100) {
@@ -1076,14 +1065,12 @@ function render() {
     }
   }
 
-  // ---- Сводка ----
   document.getElementById('outageCount').textContent = outages.length;
   document.getElementById('totalOutage').textContent =
     fmtDur(outages.reduce((total, o) => total + o.dur, 0));
   document.getElementById('longestOutage').textContent =
     fmtDur(outages.length ? Math.max(...outages.map(o => o.dur)) : 0);
 
-  // ---- История ----
   const history = document.getElementById('history');
   history.replaceChildren();
   if (!outages.length) {
@@ -1110,9 +1097,6 @@ function render() {
   }
 }
 
-// ============================================================
-//  ЗАПРОС ДАННЫХ (JSONP)
-// ============================================================
 let requestSerial = 0;
 
 function receivePowerData(result) {
@@ -1126,7 +1110,6 @@ function receivePowerData(result) {
   if (typeof result.now === 'number') serverSkew = Date.now() - result.now;
   loading = false;
 
-  // 🔑 Нормализуем входящий payload: убираем дубли внутри каждого дня
   if (Array.isArray(result.days)) {
     result.days.forEach(d => {
       if (Array.isArray(d.outages)) d.outages = dedupeOutages(d.outages);
@@ -1139,7 +1122,6 @@ function receivePowerData(result) {
     result.yesterday.outages = dedupeOutages(result.yesterday.outages);
   }
 
-  // Копим историю в localStorage (fallback для офлайна)
   if (result.today && Array.isArray(result.today.outages)) {
     mergeOutagesIntoCache(result.today.outages);
   }
@@ -1196,7 +1178,6 @@ function refreshPowerData() {
   document.head.appendChild(script);
 }
 
-// ===== Световой источник =====
 const lightSource = document.getElementById('lightSource');
 function updateLightOrigin() {
   if (!lightSource) return;
@@ -1219,16 +1200,11 @@ window.addEventListener('load', updateLightOrigin);
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(updateLightOrigin);
 if (window.ResizeObserver) new ResizeObserver(queueLightUpdate).observe(document.body);
 
-// ============================================================
-//  ЗАЩИТА ОТ ДВОЙНОГО ТАПА / ДВОЙНОГО КЛИКА (зум)
-// ============================================================
 (function preventDoubleTapZoom() {
-  // 1) Блокируем dblclick
   document.addEventListener('dblclick', function (e) {
     e.preventDefault();
   }, { passive: false });
 
-  // 2) iOS Safari: подавляем «двойной тап» (два touchend < 300 мс)
   let lastTouchEnd = 0;
   document.addEventListener('touchend', function (e) {
     const now = Date.now();
@@ -1238,13 +1214,11 @@ if (window.ResizeObserver) new ResizeObserver(queueLightUpdate).observe(document
     lastTouchEnd = now;
   }, { passive: false });
 
-  // 3) iOS Safari: блокируем gesture-зум (pinch)
   document.addEventListener('gesturestart', function (e) {
     e.preventDefault();
   });
 })();
 
-// ===== Старт =====
 historyCache = loadCache();
 buildDaySwitch();
 refreshPowerData();

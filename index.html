@@ -514,6 +514,26 @@ body.is-on .dust { opacity: 1; }
   .dust { display: none; }
   .dash-card::after { animation: none; }
 }
+
+/* ===== Кнопка включения уведомлений ===== */
+#enableNotifications {
+  position: fixed;
+  bottom: max(20px, env(safe-area-inset-bottom, 20px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 999;
+  padding: 12px 24px;
+  border-radius: 999px;
+  background: #16181d;
+  color: #fff;
+  border: none;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: 0 6px 22px rgba(0,0,0,.25);
+  touch-action: manipulation;
+}
+#enableNotifications:active { transform: translateX(-50%) scale(.97); }
 </style>
 </head>
 <body class="is-on">
@@ -524,6 +544,8 @@ body.is-on .dust { opacity: 1; }
   <i></i><i></i><i></i><i></i>
   <i></i><i></i><i></i><i></i>
 </div>
+
+<button id="enableNotifications">🔔 Включить уведомления</button>
 
 <main class="wrap is-loading" id="mainWrap">
   <header class="card status-card status on dash-card" id="statusBox">
@@ -602,14 +624,68 @@ function updateBadge(lightOn) {
     .catch(err => console.error('Ошибка установки бейджа:', err));
 }
 
-// Запрос разрешения на уведомления (нужно для iOS, чтобы бейдж работал)
-if ('Notification' in window) {
-  if (Notification.permission === 'default') {
-    Notification.requestPermission().then(permission => {
-      console.log('Разрешение на уведомления:', permission);
-    });
+// ============================================================
+//  ЗАПРОС РАЗРЕШЕНИЯ НА УВЕДОМЛЕНИЯ — ТОЛЬКО ПО КНОПКЕ
+//  (iOS не показывает системное окно при автозапросе)
+// ============================================================
+const notifBtn = document.getElementById('enableNotifications');
+
+function isStandalone() {
+  return window.navigator.standalone === true ||
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+}
+
+function refreshNotifButton() {
+  if (!notifBtn) return;
+
+  // Нет API уведомлений (например, обычная вкладка Safari на iOS)
+  if (!('Notification' in window)) {
+    notifBtn.style.display = 'none';
+    return;
+  }
+
+  // Разрешение уже выдано или отклонено — кнопка не нужна
+  if (Notification.permission !== 'default') {
+    notifBtn.style.display = 'none';
+    return;
+  }
+
+  // Показываем кнопку только в режиме приложения с домашнего экрана
+  if (isStandalone()) {
+    notifBtn.style.display = 'block';
+  } else {
+    notifBtn.style.display = 'none';
   }
 }
+
+notifBtn?.addEventListener('click', () => {
+  if (!('Notification' in window)) {
+    alert('Этот браузер не поддерживает уведомления. Откройте приложение с иконки на рабочем столе.');
+    return;
+  }
+
+  // ⚠️ requestPermission() должен вызываться прямо в обработчике клика
+  Notification.requestPermission().then(permission => {
+    console.log('Разрешение на уведомления:', permission);
+    refreshNotifButton();
+
+    // Сразу обновляем бейдж после получения разрешения
+    if (permission === 'granted' && payload) {
+      const stale = dataIsStale();
+      const now = stale ? (lastSyncAt - serverSkew) : nowMs();
+      const lightOn = payload.hasData && (now - payload.lastConnection <= 90000);
+      updateBadge(lightOn);
+    }
+  }).catch(err => {
+    console.error('Ошибка запроса разрешения:', err);
+  });
+});
+
+// Проверяем состояние кнопки при загрузке и при возврате в приложение
+refreshNotifButton();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshNotifButton();
+});
 
 // ============================================================
 //  API (дашборд)
